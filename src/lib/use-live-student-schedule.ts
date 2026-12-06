@@ -36,6 +36,13 @@ export function useLiveStudentSchedule(onCreditChange?: () => void) {
   const [saving, setSaving] = useState(false)
   const savingRef = useRef(false)
 
+  function sendWaitlistEmails() {
+    void supabase.functions.invoke('send-waitlist-email', { body: {} }).then(
+      ({ error }) => { if (error) console.warn('Waitlist email notification is pending.') },
+      () => { console.warn('Waitlist email notification is pending.') },
+    )
+  }
+
   useEffect(() => {
     const controller = new AbortController()
     async function load() {
@@ -44,6 +51,7 @@ export function useLiveStudentSchedule(onCreditChange?: () => void) {
         if (controller.signal.aborted) return
         if (error) throw error
         setSnapshot(data as Snapshot)
+        sendWaitlistEmails()
       } catch {
         if (!controller.signal.aborted) setError('Could not load your class schedule. Try again.')
       } finally {
@@ -113,6 +121,7 @@ export function useLiveStudentSchedule(onCreditChange?: () => void) {
         return error.message
       }
       setSnapshot(data as Snapshot)
+      sendWaitlistEmails()
       return null
     } catch {
       return 'Could not update your booking. Try again.'

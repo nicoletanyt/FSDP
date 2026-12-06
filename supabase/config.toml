@@ -44,3 +44,7 @@ verify_jwt = false
 # The handler verifies the JWT, student role, recipient and stored membership ID.
 [functions.send-membership-email]
 verify_jwt = false
+
+# Authenticates the student JWT and resolves queued recipients server-side.
+[functions.send-waitlist-email]
+verify_jwt = false
