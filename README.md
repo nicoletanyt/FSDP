@@ -257,6 +257,16 @@ secrets** in your Supabase project dashboard. Never use a `VITE_` prefix or put
 the API key in Vercel's frontend configuration. `APP_URL` must be your frontend
 origin; `AUTH_ALLOWED_ORIGINS` may add development origins.
 
+DojoGPT checks every question with a small guard model before the main model
+runs. Questions unrelated to classes, students, attendance, grading or
+availability (for example arithmetic or writing requests) get a fixed reply that
+suggests a starter question, and no database lookup happens. Set
+`OPENROUTER_GUARD_MODEL` to choose the guard model. If the guard cannot give a
+clear verdict, the chat returns a retryable error rather than answering. Each
+instructor also has a rolling daily allowance (`INSTRUCTOR_CHAT_DAILY_LIMIT`,
+default 200), and every request is written to the `instructor_chat_log` audit
+table, which stores outcomes and counts but never message text.
+
 After configuring secrets, deploy the backend separately from the frontend:
 
 ```sh
