@@ -2,8 +2,9 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import type { SyntheticEvent } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Link, useLocation } from 'react-router'
-import { CalendarDays, Coins, GraduationCap, IdCard, LayoutDashboard, QrCode, Receipt, Ticket, UserCircle, Users } from 'lucide-react'
+import { CalendarDays, GraduationCap, IdCard, LayoutDashboard, QrCode, Receipt, Ticket, UserCircle, Users } from 'lucide-react'
 import logo from '@/assets/logo.png'
+import CreditBalanceBadge from '@/components/student/CreditBalanceBadge'
 import ThemeToggle from '@/components/theme-toggle'
 import StudentAccountMenu from '@/components/student/StudentAccountMenu'
 import MobileNavigation from '@/components/shared/layout/MobileNavigation'
@@ -115,13 +116,6 @@ export default function StudentNavigation() {
   const { profile } = useAuth()
   const creditAccount = useStudentCredits(profile?.id, null)
   const prefetch = useSchedulePrefetch(profile?.id)
-  const balance = creditAccount.unlimited
-    ? 'Unlimited pass'
-    : creditAccount.error
-      ? 'Balance unavailable'
-      : creditAccount.loading
-        ? 'Loading credits…'
-        : `${creditAccount.credits} ${creditAccount.credits === 1 ? 'credit' : 'credits'}`
   const items = studentRoutes(status).map(({ label, to, icon }) => ({
     label,
     to,
@@ -139,6 +133,7 @@ export default function StudentNavigation() {
           { label: 'Profile', to: '/profile', icon: UserCircle, active: pathname === '/profile' },
           { label: 'Payments', to: '/payments', icon: Receipt, active: pathname === '/payments' },
         ]}
+        headerAction={<CreditBalanceBadge account={creditAccount} compact />}
         action={checkIn && (
           <Link to="/dashboard#check-in" className={buttonVariants({ size: 'touch', className: 'mb-2 h-12 w-full gap-2 text-[16px]' })}>
             <QrCode aria-hidden="true" />
@@ -149,19 +144,10 @@ export default function StudentNavigation() {
         signingOut={signingOut}
         error={error}
         hideAccountMeta
-        accountDetail={(
-          <Link
-            to="/student/credits"
-            // 44px tap target kept; -my-2.5 cancels its empty space so the balance sits right under the name.
-            className="-my-2.5 inline-flex min-h-11 items-center gap-1.5 rounded-md text-[16px] font-medium text-primary outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            <Coins aria-hidden="true" className="size-4 shrink-0" />
-            <span className="sr-only">Credit balance: </span>
-            {balance}
-          </Link>
-        )}
+        // -my-2.5 cancels the pill's extra height so the balance sits right under the name.
+        accountDetail={<CreditBalanceBadge account={creditAccount} className="-my-2.5" />}
       />
-      <header className="hidden shrink-0 border-b bg-background lg:block">
+      <header className="sticky top-0 z-40 hidden shrink-0 border-b bg-background/90 backdrop-blur lg:block">
         <div className={cn(pageWidth, 'flex items-center gap-6 py-5')}>
           <Link
             to="/dashboard"
@@ -185,8 +171,9 @@ export default function StudentNavigation() {
             </div>
           </Link>
           <OverflowNav label="Student navigation" items={items} />
-          <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-2">
             <ThemeToggle />
+            <CreditBalanceBadge account={creditAccount} />
             <StudentAccountMenu />
           </div>
         </div>

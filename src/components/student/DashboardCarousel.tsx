@@ -106,7 +106,7 @@ export default function DashboardCarousel({
               aria-label={`Show ${name}`}
               aria-current={active === index ? "true" : undefined}
               onClick={() => go(index)}
-              className="group grid size-11 place-items-center rounded-full outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              className="group grid size-11 place-items-center rounded-full outline-none transition-transform duration-150 focus-visible:ring-2 focus-visible:ring-ring active:scale-90 motion-reduce:transition-none"
             >
               <span
                 aria-hidden="true"

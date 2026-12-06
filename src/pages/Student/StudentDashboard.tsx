@@ -238,10 +238,11 @@ function NextClassCard({
             >
                 <div className="grid gap-1">
                     <p className="text-xl font-semibold tracking-tight">
-                        No upcoming classes
+                        No upcoming classes yet
                     </p>
                     <p className="text-muted-foreground">
-                        Book a session to see it here, with check-in on the day.
+                        Browse classes and book your next session — it&apos;ll show up here with
+                        check-in on the day.
                     </p>
                 </div>
             </SlideCard>
@@ -387,6 +388,11 @@ function CreditsCard() {
                     )}
                 </p>
                 <p className="text-sm text-muted-foreground">1 credit = 1 class</p>
+                {!loading && !error && !unlimited && credits === 0 && (
+                    <p className="mt-1 rounded-lg bg-muted/60 px-3 py-2 text-sm text-muted-foreground">
+                        You&apos;re out of credits. Top up below to book your next class.
+                    </p>
+                )}
             </div>
             {!loading && !error && expiring && daysLeft > 0 && daysLeft <= 21 && (
                 <p role="status" data-expiry-notice className="flex items-start gap-2 rounded-lg bg-warning/15 px-3 py-2 text-sm font-medium text-warning-foreground dark:text-warning">
@@ -429,7 +435,7 @@ function QuickAction({
         <Link
             to={to}
             // Phones: a compact stacked tile in a 2×2 grid; wider screens: a row.
-            className="group flex min-w-0 flex-col items-start gap-2 rounded-xl bg-card p-3 ring-1 ring-foreground/10 outline-none transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring sm:min-h-18 sm:flex-row sm:items-center sm:gap-3 sm:p-4"
+            className="group flex min-w-0 flex-col items-start gap-2 rounded-xl bg-card p-3 ring-1 ring-foreground/10 outline-none transition-[background-color,box-shadow,transform] duration-150 hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring active:scale-[0.99] motion-reduce:transition-none sm:min-h-18 sm:flex-row sm:items-center sm:gap-3 sm:p-4"
         >
             <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
                 <Icon className="size-5" aria-hidden="true" />

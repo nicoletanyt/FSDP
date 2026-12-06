@@ -3,7 +3,7 @@ import RetryAlert from '@/components/shared/layout/RetryAlert'
 import { StudentRouteSkeleton } from '@/components/student/StudentSkeletons'
 import { useAuth } from '@/hooks/use-auth'
 import { useLiveStudentSchedule } from '@/lib/use-live-student-schedule'
-import { useStudentCredits } from '@/hooks/use-student-credits'
+import { useCreditAccountRealtime, useStudentCredits } from '@/hooks/use-student-credits'
 
 export default function StudentLayout() {
   const { profile } = useAuth()
@@ -12,6 +12,9 @@ export default function StudentLayout() {
   const [params] = useSearchParams()
   const sessionId = params.get('checkout') === 'success' ? params.get('session_id') : null
   const creditAccount = useStudentCredits(profile?.id, sessionId)
+  // A purchase or booking updates credit_accounts; refresh every mounted
+  // balance (navbar and page) as soon as that row changes.
+  useCreditAccountRealtime(profile?.id)
   // Booking RPCs debit/refund batches in the same transaction as the class seat.
   // Never simulate a separate browser deduction on top of that committed debit.
   const creditContext = {

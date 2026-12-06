@@ -14,7 +14,7 @@ export interface OverflowNavItem {
 
 const GAP = 4 // matches gap-1
 const itemClass =
-  'flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring'
+  'flex min-h-10 shrink-0 items-center gap-2 whitespace-nowrap rounded-lg px-3 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring active:bg-muted/80 active:text-foreground'
 const activeClass = 'bg-accent text-accent-foreground'
 
 /**
