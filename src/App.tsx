@@ -33,6 +33,7 @@ const AdminInstructors = lazy(() => import('./pages/admin/Instructors'))
 const AdminEmailTemplates = lazy(() => import('./pages/admin/EmailTemplates'))
 const AdminProfile = lazy(() => import('./pages/admin/Profile'))
 const AdminStudents = lazy(() => import('./pages/admin/Students'))
+const AdminPromotions = lazy(() => import('./pages/admin/Promotions'))
 const AdminStudentDirectory = lazy(() => import('./pages/admin/LiveStudentsTab'))
 const AdminSettings = lazy(() => import('./pages/admin/Settings'))
 
@@ -137,6 +138,7 @@ export default function App() {
                 <Route path="attendance" element={<AdminAttendanceMonitoring />} />
               </Route>
               <Route path="students/:studentId" element={<SharedStudentDetail />} />
+              <Route path="promotions" element={<AdminPromotions />} />
               <Route path="centres" element={<AdminCentres />} />
               <Route path="calendar" element={<AdminAttendance />}>
                 <Route index element={<AdminAttendanceRegister />} />

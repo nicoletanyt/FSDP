@@ -62,39 +62,98 @@ export async function handleRequest(request: Request): Promise<Response> {
       )
     }
 
+    const promotionId = body.promotionId
+    if (promotionId !== undefined && (typeof promotionId !== 'string' || !UUID_PATTERN.test(promotionId))) {
+      return Response.json({ error: 'Invalid offer.' }, { status: 400, headers })
+    }
     const stripe = getStripe()
-    const session = await stripe.checkout.sessions.create({
-      mode: 'payment',
-      line_items: [{
-        quantity: 1,
-        price_data: {
-          currency: 'sgd',
-          unit_amount: pass.amountCents,
-          product_data: {
-            name: pass.title,
-            description: pass.unlimited
-              ? 'Unlimited class pass'
-              : `${pass.credits} class credits`,
-          },
-        },
-      }],
-      client_reference_id: user,
-      metadata: {
-        credit_pass: 'true',
-        credit_pass_id: pass.id,
-        credit_pass_title: pass.title,
-        credit_pass_credits: String(pass.credits),
-        credit_pass_unlimited: pass.unlimited ? 'true' : 'false',
-        credit_membership_type: pass.membershipType,
-        credit_user_id: user,
-      },
-      success_url: `${config.appOrigin}/dashboard?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-      cancel_url: `${config.appOrigin}/student/credits?checkout=cancel`,
-    }, {
-      idempotencyKey: `credit-checkout-${idempotencyKey}`,
-    })
+    const db = adminClient()
+    let discount = 0
+    if (promotionId) {
+      if (pass.membershipType !== 'adult' && pass.membershipType !== 'senior') {
+        return Response.json({ error: 'This offer cannot be combined with another discount.' }, { status: 400, headers })
+      }
+      const { data, error } = await db.rpc('reserve_student_promotion', {
+        auth_user: user, offer: promotionId, pass: pass.id, checkout: idempotencyKey,
+      })
+      if (error) {
+        if (error.code === 'P0001') {
+          return Response.json({ error: error.message }, { status: 400, headers })
+        }
+        throw error
+      }
+      discount = data as number
+    }
+    const amountCents = promotionId
+      ? pass.amountCents - Math.round(pass.amountCents * discount / 100)
+      : pass.amountCents
 
-    if (!session.url) throw new Error('Stripe did not return a Checkout URL.')
+    let session
+    try {
+      session = await stripe.checkout.sessions.create({
+        mode: 'payment',
+        line_items: [{
+          quantity: 1,
+          price_data: {
+            currency: 'sgd',
+            unit_amount: amountCents,
+            product_data: {
+              name: pass.title,
+              description: pass.unlimited
+                ? 'Unlimited class pass'
+                : `${pass.credits} class credits`,
+            },
+          },
+        }],
+        client_reference_id: user,
+        metadata: {
+          credit_pass: 'true',
+          credit_pass_id: pass.id,
+          credit_pass_title: pass.title,
+          credit_pass_credits: String(pass.credits),
+          credit_pass_unlimited: pass.unlimited ? 'true' : 'false',
+          credit_membership_type: pass.membershipType,
+          credit_user_id: user,
+          ...(promotionId ? {
+            credit_promotion_id: promotionId,
+            credit_promotion_checkout: idempotencyKey,
+            credit_promotion_percent: String(discount),
+            credit_promotion_base_cents: String(pass.amountCents),
+          } : {}),
+        },
+        ...(promotionId ? { expires_at: Math.floor(Date.now() / 1000) + 30 * 60 } : {}),
+        success_url: `${config.appOrigin}/dashboard?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+        cancel_url: `${config.appOrigin}/student/credits?checkout=cancel`,
+      }, {
+        idempotencyKey: `credit-checkout-${idempotencyKey}`,
+      })
+      if (promotionId) {
+        const { error } = await db.rpc('bind_student_promotion', {
+          auth_user: user, offer: promotionId, checkout: idempotencyKey, stripe_session: session.id,
+        })
+        if (error) {
+          await stripe.checkout.sessions.expire(session.id)
+          throw error
+        }
+      }
+    } catch (error) {
+      if (promotionId) {
+        await db.rpc('release_student_promotion', {
+          auth_user: user, offer: promotionId, checkout: idempotencyKey,
+        })
+      }
+      throw error
+    }
+
+    if (!session.url) {
+      if (promotionId) {
+        await stripe.checkout.sessions.expire(session.id)
+        await db.rpc('release_student_promotion', {
+          auth_user: user, offer: promotionId, checkout: idempotencyKey, stripe_session: session.id,
+        })
+      }
+      throw new Error('Stripe did not return a Checkout URL.')
+    }
 
     return Response.json({ url: session.url }, { headers })
   } catch (error) {

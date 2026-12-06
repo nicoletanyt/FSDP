@@ -57,6 +57,15 @@ export async function handleRequest(request: Request): Promise<Response> {
           .eq('stripe_session_id', session.id).eq('status', 'pending')
         if (error) throw error
       }
+      if (session.metadata?.credit_promotion_id && session.metadata.credit_promotion_checkout && session.metadata.credit_user_id) {
+        const { error } = await adminClient().rpc('release_student_promotion', {
+          auth_user: session.metadata.credit_user_id,
+          offer: session.metadata.credit_promotion_id,
+          checkout: session.metadata.credit_promotion_checkout,
+          stripe_session: session.id,
+        })
+        if (error) throw error
+      }
       return Response.json({ received: true })
     }
 
@@ -181,6 +190,25 @@ export async function handleRequest(request: Request): Promise<Response> {
           const credits = Number(metadata.credit_pass_credits)
           const expected = resolveCreditPass(metadata.credit_pass_id, metadata.credit_membership_type)
           const unlimited = metadata.credit_pass_unlimited === 'true'
+          const offerId = metadata.credit_promotion_id
+          let amount = expected?.amountCents
+          if (offerId) {
+            const { data: offer, error: offerError } = await adminClient()
+              .from('student_promotions').select('pass_id,discount_percent').eq('id', offerId).single()
+            if (offerError) throw offerError
+            const { data: use, error: useError } = await adminClient()
+              .from('student_promotion_uses').select('checkout_key,stripe_session_id,status')
+              .eq('promotion_id', offerId).eq('user_id', metadata.credit_user_id).single()
+            if (useError) throw useError
+            if (!expected || (expected.membershipType !== 'adult' && expected.membershipType !== 'senior') ||
+              offer.pass_id !== expected.id || !use || use.checkout_key !== metadata.credit_promotion_checkout ||
+              use.stripe_session_id !== session.id || !['reserved', 'redeemed'].includes(use.status) ||
+              metadata.credit_promotion_base_cents !== String(expected.amountCents) ||
+              metadata.credit_promotion_percent !== String(offer.discount_percent)) {
+              return new Response('Credit offer mismatch.', { status: 400 })
+            }
+            amount = expected.amountCents - Math.round(expected.amountCents * offer.discount_percent / 100)
+          }
 
           if (
             verified.payment_status !== 'paid' ||
@@ -190,7 +218,7 @@ export async function handleRequest(request: Request): Promise<Response> {
             !metadata.credit_user_id ||
             verified.client_reference_id !== metadata.credit_user_id ||
             !expected ||
-            expected.amountCents !== verified.amount_total ||
+            amount !== verified.amount_total ||
             expected.credits !== credits ||
             expected.unlimited !== unlimited ||
             (metadata.credit_pass_unlimited !== 'true' && metadata.credit_pass_unlimited !== 'false')
@@ -212,6 +240,19 @@ export async function handleRequest(request: Request): Promise<Response> {
             paid_currency: verified.currency,
           })
           if (error) throw error
+          if (offerId) {
+            const { error: redeemError } = await adminClient().rpc('redeem_student_promotion', {
+              auth_user: metadata.credit_user_id,
+              offer: offerId,
+              checkout: metadata.credit_promotion_checkout,
+              stripe_session: session.id,
+              pass: expected.id,
+              discount: Number(metadata.credit_promotion_percent),
+              base_amount: expected.amountCents,
+              paid_amount: verified.amount_total,
+            })
+            if (redeemError) throw redeemError
+          }
           console.log(`Credit purchase finalized (${session.id})`)
           // An email outage must not undo a completed purchase or trigger a payment retry.
           try {

@@ -271,3 +271,188 @@ Deno.test('verified credit webhook grants the pass once and rejects amount misma
     }
   }
 })
+
+Deno.test('seasonal offer is reserved before Stripe, priced on the server and bound to its session', async () => {
+  const offer = '00000000-0000-4000-8000-000000000070'
+  const key = '00000000-0000-4000-8000-000000000071'
+  const environment: Record<string, string> = {
+    APP_URL: 'http://localhost:5173',
+    STRIPE_SECRET_KEY: 'sk_test_unit_test_only',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_ANON_KEY: 'unit_test_anon',
+    SUPABASE_SERVICE_ROLE_KEY: 'unit_test_service_role',
+  }
+  const old = new Map(Object.keys(environment).map(name => [name, Deno.env.get(name)]))
+  const originalFetch = globalThis.fetch
+  for (const [name, value] of Object.entries(environment)) Deno.env.set(name, value)
+  const calls: string[] = []
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    calls.push(url.pathname)
+    if (url.pathname === '/auth/v1/user') return Response.json({
+      id: userId, aud: 'authenticated', role: 'authenticated', email: 'student@example.test',
+      app_metadata: {}, user_metadata: {}, created_at: new Date().toISOString(),
+    })
+    if (url.pathname === '/rest/v1/users') return Response.json({ role: 'student' })
+    if (url.pathname === '/rest/v1/credit_accounts') return Response.json([{ membership_type: 'adult' }])
+    if (url.pathname === '/rest/v1/rpc/reserve_student_promotion') {
+      assert.deepEqual(await req.json(), { auth_user: userId, offer, pass: 'adult-25', checkout: key })
+      return Response.json(10)
+    }
+    if (url.pathname === '/v1/checkout/sessions') {
+      const body = new URLSearchParams(await req.text())
+      assert.equal(body.get('line_items[0][price_data][unit_amount]'), '54000')
+      assert.equal(body.get('metadata[credit_promotion_id]'), offer)
+      assert.equal(body.get('metadata[credit_promotion_checkout]'), key)
+      return Response.json({ id: 'cs_test_offer', object: 'checkout.session', url: 'https://checkout.stripe.com/c/pay/offer' })
+    }
+    if (url.pathname === '/rest/v1/rpc/bind_student_promotion') {
+      assert.deepEqual(await req.json(), { auth_user: userId, offer, checkout: key, stripe_session: 'cs_test_offer' })
+      return Response.json(null)
+    }
+    throw new Error(`Unexpected external request: ${req.url}`)
+  }
+  try {
+    const response = await checkout(new Request('http://localhost/functions/v1/create-credit-checkout', {
+      method: 'POST',
+      headers: { origin: environment.APP_URL, authorization: 'Bearer unit_test_jwt',
+        'content-type': 'application/json', 'idempotency-key': key },
+      body: JSON.stringify({ passId: 'adult-25', membershipType: 'student', promotionId: offer, amount: 1 }),
+    }))
+    assert.equal(response.status, 200)
+    assert.deepEqual(calls.slice(-3), [
+      '/rest/v1/rpc/reserve_student_promotion', '/v1/checkout/sessions', '/rest/v1/rpc/bind_student_promotion',
+    ])
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const [name, value] of old) {
+      if (value === undefined) Deno.env.delete(name)
+      else Deno.env.set(name, value)
+    }
+  }
+})
+
+Deno.test('offer webhook rejects altered amounts and redeems only the paid reserved session', async () => {
+  const offer = '00000000-0000-4000-8000-000000000070'
+  const key = '00000000-0000-4000-8000-000000000071'
+  const environment: Record<string, string> = {
+    STRIPE_SECRET_KEY: 'sk_test_unit_test_only',
+    STRIPE_WEBHOOK_SECRET: 'whsec_unit_test_only',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'unit_test_service_role',
+  }
+  const old = new Map(Object.keys(environment).map(name => [name, Deno.env.get(name)]))
+  const originalFetch = globalThis.fetch
+  for (const [name, value] of Object.entries(environment)) Deno.env.set(name, value)
+  let paid = 1
+  let grants = 0
+  let redeems = 0
+  const metadata = {
+    credit_pass: 'true', credit_pass_id: 'adult-25', credit_pass_title: '25 Session Pass',
+    credit_pass_credits: '25', credit_pass_unlimited: 'false', credit_membership_type: 'adult',
+    credit_user_id: userId, credit_promotion_id: offer, credit_promotion_checkout: key,
+    credit_promotion_percent: '10', credit_promotion_base_cents: '60000',
+  }
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init)
+    const url = new URL(req.url)
+    if (url.pathname === '/v1/checkout/sessions/cs_test_offer') return Response.json({
+      id: 'cs_test_offer', object: 'checkout.session', mode: 'payment',
+      payment_status: 'paid', amount_total: paid, currency: 'sgd',
+      client_reference_id: userId, metadata,
+    })
+    if (url.pathname === '/rest/v1/student_promotions') return Response.json({ pass_id: 'adult-25', discount_percent: 10 })
+    if (url.pathname === '/rest/v1/student_promotion_uses') return Response.json({
+      checkout_key: key, stripe_session_id: 'cs_test_offer', status: 'reserved',
+    })
+    if (url.pathname === '/rest/v1/rpc/finalize_credit_checkout') { grants++; return Response.json(null) }
+    if (url.pathname === '/rest/v1/rpc/redeem_student_promotion') {
+      redeems++
+      const body = await req.json()
+      assert.equal(body.paid_amount, 54000)
+      assert.equal(body.stripe_session, 'cs_test_offer')
+      return Response.json(null)
+    }
+    // Best-effort receipt is deliberately not configured in this test.
+    if (url.pathname === '/rest/v1/credit_purchases') return Response.json([])
+    if (url.pathname === '/rest/v1/student_email_sends') return Response.json([])
+    throw new Error(`Unexpected external request: ${req.url}`)
+  }
+  async function signed(type: string) {
+    const body = JSON.stringify({
+      id: 'evt_offer', created: Date.parse('2026-11-15T00:00:00Z') / 1000,
+      object: 'event', type, livemode: false,
+      data: { object: { id: 'cs_test_offer', mode: 'payment', payment_status: 'paid', metadata } },
+    })
+    const signature = await getStripe().webhooks.generateTestHeaderStringAsync({
+      payload: body, secret: environment.STRIPE_WEBHOOK_SECRET, cryptoProvider,
+    })
+    return new Request('http://localhost/functions/v1/stripe-webhook', {
+      method: 'POST', headers: { 'stripe-signature': signature }, body,
+    })
+  }
+  try {
+    assert.equal((await webhook(await signed('checkout.session.completed'))).status, 400)
+    assert.equal(grants, 0)
+    paid = 54000
+    const success = await webhook(await signed('checkout.session.completed'))
+    assert.equal(success.status, 200, await success.text())
+    assert.equal(grants, 1)
+    assert.equal(redeems, 1)
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const [name, value] of old) {
+      if (value === undefined) Deno.env.delete(name)
+      else Deno.env.set(name, value)
+    }
+  }
+})
+
+Deno.test('expired offer checkout releases its reservation without granting credits', async () => {
+  const environment: Record<string, string> = {
+    STRIPE_SECRET_KEY: 'sk_test_unit_test_only',
+    STRIPE_WEBHOOK_SECRET: 'whsec_unit_test_only',
+    SUPABASE_URL: 'https://example.supabase.co',
+    SUPABASE_SERVICE_ROLE_KEY: 'unit_test_service_role',
+  }
+  const old = new Map(Object.keys(environment).map(name => [name, Deno.env.get(name)]))
+  const originalFetch = globalThis.fetch
+  for (const [name, value] of Object.entries(environment)) Deno.env.set(name, value)
+  let released = false
+  globalThis.fetch = async (input, init) => {
+    const req = new Request(input, init)
+    if (new URL(req.url).pathname === '/rest/v1/rpc/release_student_promotion') {
+      const data = await req.json()
+      assert.equal(data.stripe_session, 'cs_expired_offer')
+      assert.equal(data.auth_user, userId)
+      released = true
+      return Response.json(null)
+    }
+    throw new Error(`Unexpected external request: ${req.url}`)
+  }
+  try {
+    const body = JSON.stringify({
+      id: 'evt_expired_offer', created: Date.now() / 1000, object: 'event',
+      type: 'checkout.session.expired', livemode: false,
+      data: { object: { id: 'cs_expired_offer', metadata: {
+        credit_user_id: userId, credit_promotion_id: '00000000-0000-4000-8000-000000000070',
+        credit_promotion_checkout: '00000000-0000-4000-8000-000000000071',
+      } } },
+    })
+    const signature = await getStripe().webhooks.generateTestHeaderStringAsync({
+      payload: body, secret: environment.STRIPE_WEBHOOK_SECRET, cryptoProvider,
+    })
+    const response = await webhook(new Request('http://localhost/functions/v1/stripe-webhook', {
+      method: 'POST', headers: { 'stripe-signature': signature }, body,
+    }))
+    assert.equal(response.status, 200)
+    assert.equal(released, true)
+  } finally {
+    globalThis.fetch = originalFetch
+    for (const [name, value] of old) {
+      if (value === undefined) Deno.env.delete(name)
+      else Deno.env.set(name, value)
+    }
+  }
+})

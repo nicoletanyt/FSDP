@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Navigate, useSearchParams } from "react-router";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { BadgeCheck, Sparkles, Loader2 } from "lucide-react";
 
 import PageHeader from "@/components/shared/layout/PageHeader";
@@ -23,6 +23,7 @@ import CreditBatchList from "@/components/student/CreditBatchList";
 import CreditBalanceCard from "./CreditBalanceCard";
 import MembershipGate from "@/components/student/MembershipGate";
 import { randomUUID } from "@/lib/uuid";
+import type { StudentPromotion } from "@/lib/student-promotions";
 
 const UNLIMITED_CREDITS = 9999;
 
@@ -214,14 +215,25 @@ function PassCard({
     redirecting,
     error,
     onBuy,
+    promotions = [],
+    selectedOffer,
+    onPromotionChange,
 }: {
     pass: PassPackage;
     busy: boolean;
     redirecting: boolean;
     error: string;
     onBuy: () => void;
+    promotions?: StudentPromotion[];
+    selectedOffer?: string | null;
+    onPromotionChange?: (id: string) => void;
 }) {
     const errorId = `checkout-error-${pass.id}`;
+    const promotion = promotions.find(offer => offer.id === selectedOffer);
+    const promotionSelected = !!promotion;
+    const promotionalPrice = promotion && promotionSelected
+        ? Math.round(pass.price * (100 - promotion.discount_percent)) / 100
+        : pass.price;
     return (
         // Phones: title and details across the top, then the price with Buy beside it (saves a row per card).
         // Wider screens: details on the left, Buy centred on the right.
@@ -247,8 +259,13 @@ function PassCard({
             </p>
             <div className="mt-3 flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5 self-end sm:mt-2 sm:self-auto">
                 <span className="text-2xl font-semibold tabular-nums">
-                    {money.format(pass.price)}
+                    {money.format(promotionalPrice)}
                 </span>
+                {promotionSelected && (
+                    <span className="text-sm text-muted-foreground line-through tabular-nums">
+                        <span className="sr-only">was </span>{money.format(pass.price)}
+                    </span>
+                )}
                 {pass.originalPrice !== undefined && (
                     <span className="text-sm text-muted-foreground line-through tabular-nums">
                         <span className="sr-only">was </span>
@@ -257,10 +274,22 @@ function PassCard({
                 )}
                 {pass.priceNote && (
                     <span className="text-sm text-muted-foreground">
-                        {pass.priceNote}
+                        {promotionSelected && pass.credits !== UNLIMITED_CREDITS
+                            ? `${money.format(promotionalPrice / pass.credits)} per class`
+                            : pass.priceNote}
                     </span>
                 )}
             </div>
+            {promotions.map(offer => (
+                <label key={offer.id} className="col-span-2 mt-2 flex items-start gap-2 text-sm">
+                    <input type="checkbox" className="mt-1" checked={offer.id === selectedOffer}
+                        onChange={() => onPromotionChange?.(offer.id)} disabled={busy} />
+                    <span><strong>{offer.name}</strong> · {offer.discount_percent}% off
+                        {offer.description && <span className="block text-muted-foreground">{offer.description}</span>}
+                        <span className="block text-muted-foreground">Offer ends {offer.ends_on}. One use per member; offers cannot be combined.</span>
+                    </span>
+                </label>
+            ))}
 
             <Button
                 type="button"
@@ -299,7 +328,7 @@ function PassCard({
 }
 
 export default function StudentCredits() {
-    const { profile } = useAuth();
+    const { profile, session } = useAuth();
     const [searchParams] = useSearchParams();
     const [membershipType] = useState<MembershipType>(() =>
         resolveMembershipType(),
@@ -311,6 +340,41 @@ export default function StudentCredits() {
     const checkoutState = searchParams.get("checkout");
     const membershipState = searchParams.get("membership");
     const queryClient = useQueryClient();
+    const [selectedOffer, setSelectedOffer] = useState<string | null>(null);
+    const account = useQuery({
+        queryKey: ["student", "credit-membership-type", session?.user.id],
+        enabled: !!session,
+        queryFn: async () => {
+            const { data, error } = await supabase.from("credit_accounts")
+                .select("membership_type").eq("user_id", session!.user.id).maybeSingle();
+            if (error) throw error;
+            return data?.membership_type as MembershipType | undefined;
+        },
+    });
+    const effectiveMembership = account.data ?? membershipType;
+    const offers = useQuery({
+        queryKey: ["student", "promotions", session?.user.id],
+        enabled: !!session && (account.data === "adult" || account.data === "senior"),
+        refetchInterval: 60_000,
+        queryFn: async () => {
+            const [promotions, uses] = await Promise.all([
+                supabase.from("student_promotions").select("*").eq("published", true),
+                supabase.from("student_promotion_uses").select("promotion_id,status").eq("user_id", session!.user.id),
+            ]);
+            if (promotions.error) throw promotions.error;
+            if (uses.error) throw uses.error;
+            const used = new Set((uses.data ?? []).map(row => row.promotion_id));
+            const pending = new Set((uses.data ?? []).filter(row => row.status === "reserved").map(row => row.promotion_id));
+            const today = new Intl.DateTimeFormat("en-CA", {
+                timeZone: "Asia/Singapore", year: "numeric", month: "2-digit", day: "2-digit",
+            }).format(new Date());
+            const current = (promotions.data as StudentPromotion[]).filter(
+                offer => offer.starts_on <= today && offer.ends_on >= today,
+            );
+            return { available: current.filter(offer => !used.has(offer.id)),
+                pending: current.filter(offer => pending.has(offer.id)) };
+        },
+    });
 
     // Stripe returns here after a membership payment. Refresh the membership so the
     // new expiry shows without waiting for the page's own poll.
@@ -324,8 +388,8 @@ export default function StudentCredits() {
         });
     }, [membershipState, profile?.id, queryClient]);
 
-    const audience = classPassAudience(membershipType);
-    const isStudent = isStudentMembership(membershipType);
+    const audience = classPassAudience(effectiveMembership);
+    const isStudent = isStudentMembership(effectiveMembership);
 
     const packages = useMemo(() => {
         const base = audience === "junior" ? JUNIOR_PASSES : ADULT_PASSES;
@@ -351,7 +415,9 @@ export default function StudentCredits() {
             }>(membership ? "create-membership-checkout" : "create-credit-checkout", {
                 body: membership
                     ? { feeId: pass.id }
-                    : { passId: pass.id, membershipType },
+                    : { passId: pass.id, membershipType: effectiveMembership,
+                        ...(selectedOffer && offers.data?.available.some(offer => offer.id === selectedOffer && offer.pass_id === pass.id)
+                            ? { promotionId: selectedOffer } : {}) },
                 headers: { "Idempotency-Key": randomUUID() },
             });
 
@@ -389,6 +455,16 @@ export default function StudentCredits() {
                         </StatusBadge>
                     </div>
                 )}
+                {offers.isError && (
+                    <p role="alert" className="mt-3 text-sm text-destructive">
+                        Offers could not be loaded. Standard pass prices remain available.
+                    </p>
+                )}
+                {offers.data?.pending.length ? (
+                    <p role="status" className="mt-3 text-sm text-muted-foreground">
+                        An offer checkout is still open. If you left checkout, the offer can be tried again after that session expires.
+                    </p>
+                ) : null}
 
                 {checkoutState === "cancel" && (
                     <Alert role="status" className="mt-6">
@@ -450,6 +526,9 @@ export default function StudentCredits() {
                                             error?.passId === pass.id ? error.message : ""
                                         }
                                         onBuy={() => void handlePurchase(pass)}
+                                        promotions={offers.data?.available.filter(offer => offer.pass_id === pass.id)}
+                                        selectedOffer={selectedOffer}
+                                        onPromotionChange={id => setSelectedOffer(current => current === id ? null : id)}
                                     />
                                 ))}
                             </div>
