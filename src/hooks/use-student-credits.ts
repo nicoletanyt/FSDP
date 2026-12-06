@@ -1,4 +1,4 @@
-import { useCallback } from 'react'
+import { useCallback, useEffect } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase } from '@/lib/supabase'
 import { creditLoadErrorMessage, loadStudentCredits } from '@/lib/student-credits'
@@ -43,4 +43,50 @@ export function useStudentCredits(userId: string | undefined, sessionId: string 
     payment,
     retry,
   }
+}
+
+export type StudentCreditAccount = ReturnType<typeof useStudentCredits>
+
+/** One human-readable balance, shared by the navbar badge and the mobile menu. */
+export function creditBalanceLabel(
+  account: Pick<StudentCreditAccount, 'credits' | 'unlimited' | 'loading' | 'error'>,
+) {
+  if (account.loading) return 'Loading credits…'
+  if (account.error) return 'Balance unavailable'
+  if (account.unlimited) return 'Unlimited pass'
+  return `${account.credits} ${account.credits === 1 ? 'credit' : 'credits'}`
+}
+
+/**
+ * Keeps the balance badge live while the database changes. Purchases and
+ * bookings update credit_accounts in the same transaction as the receipt or
+ * class seat, so the account row is the right thing to listen to. Expiry still
+ * comes from the hook's normal polling because passing time changes batches,
+ * not the cached account row.
+ */
+export function useCreditAccountRealtime(userId: string | undefined) {
+  const client = useQueryClient()
+
+  useEffect(() => {
+    if (!userId) return
+    const channel = supabase
+      .channel(`credit-account:${userId}`)
+      .on(
+        'postgres_changes',
+        {
+          event: '*',
+          schema: 'public',
+          table: 'credit_accounts',
+          filter: `user_id=eq.${userId}`,
+        },
+        () => {
+          void client.invalidateQueries({ queryKey: keys.creditsAll(userId) })
+        },
+      )
+      .subscribe()
+
+    return () => {
+      void supabase.removeChannel(channel)
+    }
+  }, [client, userId])
 }

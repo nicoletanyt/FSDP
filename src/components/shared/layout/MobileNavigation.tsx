@@ -33,7 +33,7 @@ function NavLinkItem({ link, onNavigate }: { link: MobileNavigationLink; onNavig
             onClick={onNavigate}
             aria-current={active ? "page" : undefined}
             className={cn(
-                "flex min-h-12 items-center gap-3 rounded-lg border-l-2 border-transparent px-3 py-2 text-[16px] outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring",
+                "flex min-h-12 items-center gap-3 rounded-lg border-l-2 border-transparent px-3 py-2 text-[16px] outline-none transition-colors duration-150 hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring active:bg-muted/80 motion-reduce:transition-none",
                 active &&
                 "border-primary bg-accent font-medium text-accent-foreground",
             )}
@@ -58,6 +58,7 @@ export default function MobileNavigation({
     loading,
     accountDetail,
     hideAccountMeta = false,
+    headerAction,
 }: {
     homeTo?: string;
     links: MobileNavigationLink[];
@@ -73,6 +74,8 @@ export default function MobileNavigation({
     accountDetail?: ReactNode;
     /** Leave out the email and role under the name (students see them on their profile page). */
     hideAccountMeta?: boolean;
+    /** A short status shown at the right of the top bar, e.g. the student's credit balance. */
+    headerAction?: ReactNode;
 }) {
     const { profile } = useAuth();
     const { pathname, search } = useLocation();
@@ -223,6 +226,7 @@ export default function MobileNavigation({
                         )}
                     </span>
                 </Link>
+                {headerAction && <div className="ml-auto shrink-0">{headerAction}</div>}
             </div>
         </header>
     );
