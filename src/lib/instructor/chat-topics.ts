@@ -50,3 +50,16 @@ export const starterChatTopics: readonly InstructorChatTopic[] = ['today', 'abse
 export function followUpChatTopics(topic?: InstructorChatTopic): readonly InstructorChatTopic[] {
   return topic ? instructorChatTopics[topic].followUps : ['today', 'week', 'attendance']
 }
+
+/** A chatbot's suggestion chips: shared by the instructor and student DojoGPT panels. */
+export type ChatTopicSet = {
+  topics: Record<string, { label: string; prompt: string; followUps: readonly string[] }>
+  starters: readonly string[]
+  defaultFollowUps: readonly string[]
+}
+
+export const instructorChatTopicSet: ChatTopicSet = {
+  topics: instructorChatTopics,
+  starters: starterChatTopics,
+  defaultFollowUps: followUpChatTopics(),
+}

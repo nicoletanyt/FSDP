@@ -1,5 +1,6 @@
 import { randomUUID } from "@/lib/uuid";
 import { useEffect, useId, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { Link } from "react-router";
 import {
     ArrowUpRight,
@@ -26,13 +27,9 @@ import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { supabase } from "@/lib/supabase";
 import { createInstructorChatClient } from "@/lib/instructor/chat";
-import type { ChatAction, ChatSource } from "@/lib/instructor/chat";
-import {
-    followUpChatTopics,
-    instructorChatTopics,
-    starterChatTopics,
-} from "@/lib/instructor/chat-topics";
-import type { InstructorChatTopic } from "@/lib/instructor/chat-topics";
+import type { ChatAction, ChatSource, ChatTurn } from "@/lib/instructor/chat";
+import { instructorChatTopicSet } from "@/lib/instructor/chat-topics";
+import type { ChatTopicSet } from "@/lib/instructor/chat-topics";
 import ChatMarkdown from "@/components/instructor/ChatMarkdown";
 import ChatActionCard from "@/components/instructor/ChatActionCard";
 
@@ -41,14 +38,38 @@ type ChatMessage = {
     role: "user" | "assistant";
     content: string;
     timestamp: Date;
-    topic?: InstructorChatTopic;
+    topic?: string;
     // Display-only extras on assistant replies; never sent back to the model.
     sources?: ChatSource[];
-    actions?: ChatAction[];
+    actions?: unknown[];
 };
 
-const requestReply = createInstructorChatClient(supabase);
-const greetingText = "Hi, I’m DojoGPT. Pick a question below, or ask about your students or teaching schedule.";
+/** What differs between the instructor and student DojoGPT panels. */
+export type ChatAssistantConfig = {
+    requestReply: (
+        userId: string,
+        messages: ChatTurn[],
+        signal: AbortSignal,
+    ) => Promise<{ reply: string; sources: ChatSource[]; actions: unknown[] }>;
+    topicSet: ChatTopicSet;
+    greeting: string;
+    /** Cards for the actions a reply proposed (already validated by requestReply). */
+    renderActions: (actions: unknown[], userId: string) => ReactNode;
+};
+
+const instructorAssistant: ChatAssistantConfig = {
+    requestReply: createInstructorChatClient(supabase),
+    topicSet: instructorChatTopicSet,
+    greeting: "Hi, I’m DojoGPT. Pick a question below, or ask about your students or teaching schedule.",
+    renderActions: (actions, userId) =>
+        (actions as ChatAction[]).map((action) => (
+            <ChatActionCard
+                key={`${action.kind}:${action.studentId}`}
+                action={action}
+                userId={userId}
+            />
+        )),
+};
 
 const timeFormatter = new Intl.DateTimeFormat(undefined, {
     hour: "numeric",
@@ -73,13 +94,15 @@ function AssistantAvatar({ className }: { className?: string }) {
 }
 
 function TopicSuggestions({
+    topicSet,
     topics,
     isFollowUp,
     onSelect,
 }: {
-    topics: readonly InstructorChatTopic[];
+    topicSet: ChatTopicSet;
+    topics: readonly string[];
     isFollowUp: boolean;
-    onSelect: (topic: InstructorChatTopic) => void;
+    onSelect: (topic: string) => void;
 }) {
     return (
         <div
@@ -87,7 +110,7 @@ function TopicSuggestions({
             aria-label={isFollowUp ? "Follow-up questions" : "Suggested questions"}
             className="mt-4 flex flex-wrap gap-2"
         >
-            {topics.map((topic) => (
+            {topics.filter((topic) => topicSet.topics[topic]).map((topic) => (
                 <button
                     key={topic}
                     type="button"
@@ -95,7 +118,7 @@ function TopicSuggestions({
                     onClick={() => onSelect(topic)}
                     className="min-h-11 max-w-full whitespace-normal rounded-full border border-border bg-transparent px-4 py-2 text-left text-sm leading-relaxed text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 [overflow-wrap:anywhere]"
                 >
-                    {instructorChatTopics[topic].label}
+                    {topicSet.topics[topic]?.label}
                 </button>
             ))}
         </div>
@@ -121,7 +144,14 @@ function RelatedPages({ sources, onNavigate }: { sources: ChatSource[]; onNaviga
     );
 }
 
-export default function FloatingChatbot({ userId }: { userId: string }) {
+export default function FloatingChatbot({
+    userId,
+    assistant = instructorAssistant,
+}: {
+    userId: string;
+    assistant?: ChatAssistantConfig;
+}) {
+    const { requestReply, topicSet, greeting: greetingText, renderActions } = assistant;
     const id = useId();
     const panelId = `${id}-panel`;
     const titleId = `${id}-title`;
@@ -215,7 +245,7 @@ export default function FloatingChatbot({ userId }: { userId: string }) {
             // identity guidance in the request. The local greeting is not sent.
             const turns = history.map(({ role, content, topic }) => ({
                 role,
-                content: role === "user" && topic ? instructorChatTopics[topic].prompt : content,
+                content: role === "user" && topic && topicSet.topics[topic] ? topicSet.topics[topic].prompt : content,
             }));
             const result = await requestReply(userId, turns, signal);
             if (requestRef.current !== controller || controller.signal.aborted)
@@ -261,7 +291,7 @@ export default function FloatingChatbot({ userId }: { userId: string }) {
         inputRef.current?.focus({ preventScroll: true });
     }
 
-    function ask(content: string, topic?: InstructorChatTopic) {
+    function ask(content: string, topic?: string) {
         if (!content || content.length > 4000 || requestRef.current) return;
 
         const message = { ...createMessage("user", content), topic };
@@ -278,9 +308,11 @@ export default function FloatingChatbot({ userId }: { userId: string }) {
         setDraft("");
     }
 
-    function askTopic(topic: InstructorChatTopic) {
+    function askTopic(topic: string) {
+        const entry = topicSet.topics[topic];
+        if (!entry) return;
         // Selecting a suggestion must not erase an unfinished typed question.
-        ask(instructorChatTopics[topic].label, topic);
+        ask(entry.label, topic);
     }
 
     const chatContent = (
@@ -407,13 +439,7 @@ export default function FloatingChatbot({ userId }: { userId: string }) {
                                             <p className="whitespace-pre-wrap">{message.content}</p>
                                         )}
                                     </div>
-                                    {message.actions?.map((action) => (
-                                        <ChatActionCard
-                                            key={`${action.kind}:${action.studentId}`}
-                                            action={action}
-                                            userId={userId}
-                                        />
-                                    ))}
+                                    {!!message.actions?.length && renderActions(message.actions, userId)}
                                     {!!message.sources?.length && (
                                         <RelatedPages
                                             sources={message.sources}
@@ -422,7 +448,10 @@ export default function FloatingChatbot({ userId }: { userId: string }) {
                                     )}
                                     {message.id === lastMessage.id && message.role === "assistant" && !isTyping && !error && (
                                         <TopicSuggestions
-                                            topics={message.id === greeting.id ? starterChatTopics : followUpChatTopics(message.topic)}
+                                            topicSet={topicSet}
+                                            topics={message.id === greeting.id
+                                                ? topicSet.starters
+                                                : (message.topic && topicSet.topics[message.topic]?.followUps) || topicSet.defaultFollowUps}
                                             isFollowUp={message.id !== greeting.id}
                                             onSelect={askTopic}
                                         />

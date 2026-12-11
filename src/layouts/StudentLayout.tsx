@@ -4,9 +4,10 @@ import { StudentRouteSkeleton } from '@/components/student/StudentSkeletons'
 import { useAuth } from '@/hooks/use-auth'
 import { useLiveStudentSchedule } from '@/lib/use-live-student-schedule'
 import { useCreditAccountRealtime, useStudentCredits } from '@/hooks/use-student-credits'
+import StudentChatbot from '@/components/student/StudentChatbot'
 
 export default function StudentLayout() {
-  const { profile } = useAuth()
+  const { profile, session } = useAuth()
   const { pathname } = useLocation()
 
   const [params] = useSearchParams()
@@ -23,11 +24,14 @@ export default function StudentLayout() {
     creditError: Boolean(creditAccount.error),
     refreshCredits: async () => creditAccount.retry(),
   }
+  const chatbot = session && profile?.id === session.user.id && profile.role === 'student'
+    ? <StudentChatbot key={session.user.id} userId={session.user.id} />
+    : null
   if (!['/timetable', '/classes', '/classes/choose'].some(path => matchPath(path, pathname))) {
-    return <Outlet context={creditContext} />
+    return <><Outlet context={creditContext} />{chatbot}</>
   }
   // Schedule keys are user-scoped, so remounting per user is unnecessary.
-  return <StudentScheduleOutlet {...creditContext} />
+  return <><StudentScheduleOutlet {...creditContext} />{chatbot}</>
 }
 
 type CreditsContext = {
