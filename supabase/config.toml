@@ -45,6 +45,10 @@ verify_jwt = false
 [functions.instructor-chat]
 verify_jwt = false
 
+# The handler authenticates the JWT and requires the current student role.
+[functions.student-chat]
+verify_jwt = false
+
 # The handler verifies the JWT, student role, recipient and stored membership ID.
 [functions.send-membership-email]
 verify_jwt = false

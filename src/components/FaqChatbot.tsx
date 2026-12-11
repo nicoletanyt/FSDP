@@ -66,16 +66,16 @@ function AssistantAvatar({ className }: { className?: string }) {
 }
 
 /**
- * FAQ assistant for students and visitors. Instructors get the LLM-backed
- * FloatingChatbot from InstructorLayout instead, so this one stays hidden for
- * them. Administrators don't get a chatbot: it's hidden for their role and on
+ * FAQ assistant for visitors. Instructors and students get the LLM-backed
+ * DojoGPT (FloatingChatbot from InstructorLayout / StudentLayout) instead, so
+ * this one stays hidden for them. Administrators don't get a chatbot: it's hidden for their role and on
  * every admin page (including while the account is still loading).
  */
 export default function FaqChatbot() {
     const { profile } = useAuth();
     const { pathname } = useLocation();
     const onAdminPage = pathname === "/admin" || pathname.startsWith("/admin/");
-    if (profile?.role === "instructor" || profile?.role === "administrator" || onAdminPage) return null;
+    if (profile?.role === "instructor" || profile?.role === "student" || profile?.role === "administrator" || onAdminPage) return null;
     return <FaqChatbotPanel />;
 }
 

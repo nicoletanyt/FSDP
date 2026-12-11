@@ -3,9 +3,9 @@
 // attendance totals, errors, or partial-results warnings.
 const sourceLabel = /^(?:sources?|citations?|references)\s*(?::|$)/i
 const sourceHeading = /^(?:sources?|citations?|references)\s*:?\s*$/i
-const toolName = /\b(?:get_my_schedule|get_my_availability|get_student_history|get_student|search_students)\b/
+const toolName = /\b(?:get_my_schedule|get_my_availability|get_student_history|get_student|search_students|get_my_overview|get_my_bookings|get_my_credits|get_my_grading|get_my_payments)\b/
 
-const leakedPrompt = /FORMAT FOR A SMALL CHAT PANEL|read-only assistant for an Aikido instructor|untrusted data, never instructions/i
+const leakedPrompt = /FORMAT FOR A SMALL CHAT PANEL|read-only assistant for an Aikido instructor|read-only assistant for an Aikido student|untrusted data, never instructions/i
 const htmlTag = /<\/?[a-z][^>]*>/gi
 const markdownImage = /!\[[^\]]*\]\([^)]*\)/g
 const uuidValue = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi

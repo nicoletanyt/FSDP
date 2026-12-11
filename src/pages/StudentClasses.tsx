@@ -807,10 +807,14 @@ export default function StudentClasses() {
 export function StudentClassBooking() {
     const [params] = useSearchParams();
     const type = params.get("type") ?? "";
+    // Optional YYYY-MM-DD day to open on, e.g. from a DojoGPT booking link.
+    const date = params.get("date") ?? "";
+    const initialDate = /^\d{4}-\d{2}-\d{2}$/.test(date) ? date : undefined;
     const backParams = new URLSearchParams(params);
     backParams.delete("type");
     backParams.delete("from");
     backParams.delete("class");
+    backParams.delete("date");
     const backPath =
         params.get("from") === "timetable" ? "/timetable" : "/classes";
     const backTo = backParams.size ? `${backPath}?${backParams}` : backPath;
@@ -827,6 +831,7 @@ export function StudentClassBooking() {
                     key={params.toString()}
                     type={type}
                     initialParams={backParams}
+                    initialDate={initialDate}
                 />
             </BackNav>
         </div>
@@ -1036,15 +1041,20 @@ function BookingSummary({
 function ClassBooking({
     type,
     initialParams,
+    initialDate,
 }: {
     type: string;
     initialParams: URLSearchParams;
+    initialDate?: string;
 }) {
     const { classes, schedule } = useOutletContext<StudentContext>();
     const { credits, creditAccount, creditError, refreshCredits } =
         useOutletContext<StudentContext>();
     const [params, setParams] = useState(initialParams);
-    const [day, setDay] = useState("");
+    // A link (e.g. from DojoGPT) may open the page on a given day.
+    const [day, setDay] = useState(() =>
+        initialDate ? dateKey(new Date(`${initialDate}T12:00:00`)) : "",
+    );
     // The cart: picked sessions on any date. Changing the date or filters keeps them.
     const [selectedIds, setSelectedIds] = useState<string[]>([]);
     const [action, setAction] = useState<Action | null>(null);
